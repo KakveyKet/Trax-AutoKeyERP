@@ -1,0 +1,601 @@
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException
+import time
+
+# --- DICTIONARY FOR SHIP-TO SHORTCUTS ---
+COUNTRY_SHORTCUTS = {
+    "INDONESIA": "IDN",
+    "UNITED STATE OF AMERICA": "USA",
+    "UNITED STATES": "USA",
+    "USA": "USA",
+    "JAPAN": "JPN",
+    "CHINA": "CHN",
+    "UNITED KINGDOM": "GBR",
+    "UK": "GBR",
+    "NEDERLAND": "NLD",
+    "NETHERLANDS": "NLD",
+    "INDIA": "IND",
+    "MALAYSIA": "MYS",
+    "SINGAPORE": "SGP",
+    "THAILAND": "THA",
+    "SPAIN": "ESP",
+    "UAE": "ARE"
+}
+
+# --- DICTIONARY FOR COO FORM ---
+COO_FORM_MAPPING = {
+    "UK": "A",
+    "EU": "REX",
+    "UKRAINE": "N",
+    "USA": "CRF",
+    "CANADA": "B255",
+    "PANAMA": "N",
+    "MEXICO": "N",
+    "COLOMBIA": "N",
+    "BRAZIL": "N",
+    "ARGENTINA": "N",
+    "CHILE": "CHILE",
+    "PERU": "N",
+    "INDONESIA": "D",
+    "INDONSIA": "D",
+    "JAPAN": "A",
+    "CHINA": "E",
+    "THAILAND": "D",
+    "TURKEY": "REX",
+    "ASIA": "N",
+    "UAE": "CAM-UAE",
+    "MOROCCO": "N",
+    "SAUDI ARABIA": "N",
+    "INDIA": "AI",
+    "AUSTRALIA": "AANZ",
+    "NEW ZEALAND": "N",
+    "KAZAKHSTAN": "N",
+    "KOREA": "CK",
+}
+
+# --- BULLETPROOF ELEMENT FETCHER ---
+def get_fresh_element(driver, xpath, timeout=10):
+    """Constantly re-fetches the element to prevent StaleElementReference errors in D365."""
+    for _ in range(3): 
+        try:
+            return WebDriverWait(driver, timeout).until(EC.presence_of_element_located((By.XPATH, xpath)))
+        except StaleElementReferenceException:
+            time.sleep(0.5)
+    return WebDriverWait(driver, timeout).until(EC.presence_of_element_located((By.XPATH, xpath)))
+
+def fill_d365_input(driver, name_attr, value):
+    """Force-injects a value as a string to avoid D365 auto-formatting (e.g. trailing decimals)."""
+    if not value or str(value).lower() == 'nan': 
+        return
+        
+    xpath = f"//input[contains(@name, '{name_attr}') or contains(@id, '{name_attr}')]"
+    try:
+        el = get_fresh_element(driver, xpath)
+        driver.execute_script("arguments[0].removeAttribute('readonly')", el)
+        
+        # JS Injection to bypass D365 auto-formatting for numbers
+        driver.execute_script(f"arguments[0].value = '{value}';", el)
+        driver.execute_script("arguments[0].dispatchEvent(new Event('input', { bubbles: true }));", el)
+        driver.execute_script("arguments[0].dispatchEvent(new Event('change', { bubbles: true }));", el)
+        
+        el.send_keys(Keys.TAB)
+        time.sleep(0.5) 
+    except Exception as e:
+        print(f"Warning: Could not force-fill {name_attr}. Error: {e}")
+
+def fill_d365_combobox(driver, name_attr, value):
+    """Finds a D365 Lookup (Combobox), clicks Edit, types the value, waits, and selects the result."""
+    if not value or str(value).lower() == 'nan': 
+        return
+        
+    xpath = f"//input[contains(@name, '{name_attr}') or contains(@id, '{name_attr}')]"
+    try:
+        combo_input = get_fresh_element(driver, xpath)
+        
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", combo_input)
+        time.sleep(0.5)
+        
+        combo_input = get_fresh_element(driver, xpath)
+        ActionChains(driver).move_to_element(combo_input).click().perform()
+        time.sleep(1)
+        
+        try:
+            edit_icon_xpath = xpath + "/ancestor::div[contains(@class, 'dyn-control') or contains(@class, 'field')]//*[contains(@class, 'edit') or contains(@class, 'pencil') or @title='Edit' or @role='button']"
+            edit_icon = driver.find_element(By.XPATH, edit_icon_xpath)
+            edit_icon.click()
+        except:
+            combo_input = get_fresh_element(driver, xpath)
+            width = combo_input.size['width']
+            ActionChains(driver).move_to_element_with_offset(combo_input, (width / 2) - 10, 0).click().perform()
+        
+        time.sleep(1.5) 
+        
+        combo_input = get_fresh_element(driver, xpath)
+        combo_input.send_keys(Keys.CONTROL + "a")
+        
+        combo_input = get_fresh_element(driver, xpath)
+        combo_input.send_keys(Keys.BACKSPACE)
+        time.sleep(0.5)
+        
+        combo_input = get_fresh_element(driver, xpath)
+        combo_input.send_keys(value)
+        
+        time.sleep(3) 
+        
+        combo_input = get_fresh_element(driver, xpath)
+        combo_input.send_keys(Keys.ARROW_DOWN)
+        time.sleep(0.5)
+        
+        combo_input = get_fresh_element(driver, xpath)
+        combo_input.send_keys(Keys.ENTER)
+        time.sleep(2) 
+        
+    except Exception as e:
+        print(f"Warning: Could not search/fill Combobox {name_attr}. Error: {e}")
+
+
+def run_d365_automation(invoice_no, order_no, podd_date, leavefty_date, ctmno, destination, forwarder, region, ctns, nw, gw, cbm, email, password):
+    """Runs the Chrome automation to navigate D365 and input fields."""
+    chrome_options = Options()
+    chrome_options.add_argument('--ignore-certificate-errors')
+    chrome_options.add_argument('--ignore-ssl-errors')
+    chrome_options.add_experimental_option("detach", True)
+
+    driver = webdriver.Chrome(options=chrome_options)
+    target_url = "https://ax.d365ffo.onprem.libgroup.com/namespaces/AXSF/?cmp=TAC&mi=DefaultDashboard"
+
+    try:
+        driver.get(target_url)
+        
+        # 1. Login
+        username_input = WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "userNameInput")))
+        username_input.send_keys(email)
+        time.sleep(1) 
+
+        password_input = WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "passwordInput")))
+        password_input.send_keys(password)
+        password_input.send_keys(Keys.RETURN)
+        
+        # 2. Close Modal
+        close_button = WebDriverWait(driver, 30).until(EC.element_to_be_clickable((By.ID, "SysAbout_2_Close")))
+        time.sleep(1.5) 
+        close_button.click()
+        
+        # 3. Open Nav Pane
+        nav_pane_button = WebDriverWait(driver, 15).until(EC.element_to_be_clickable((By.ID, "modulesPaneOpener")))
+        time.sleep(1) 
+        nav_pane_button.click()
+
+        # 4. Click Export Invoice (Bulk)
+        export_link_xpath = "//a[@data-dyn-title='Export Invoice (Bulk)']"
+        export_invoice_link = WebDriverWait(driver, 15).until(EC.element_to_be_clickable((By.XPATH, export_link_xpath)))
+        time.sleep(1) 
+        export_invoice_link.click()
+
+        # 5. Click Export Invoice List Tab
+        print("Clicking 'Export Invoice List' tab...")
+        export_invoice_list_xpath = "//span[contains(@class, 'pivot-label') and text()='Export Invoice List']"
+        export_invoice_list_tab = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable((By.XPATH, export_invoice_list_xpath))
+        )
+        time.sleep(1) 
+        export_invoice_list_tab.click()
+
+        # 6. Click the 'Export Invoice Id' column header
+        print("Clicking 'Export Invoice Id' column...")
+        invoice_id_header_xpath = "//div[@data-dyn-columnname='TRX_ExImInvoiceHeader_ExlmInvocieId1']"
+        invoice_id_header = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable((By.XPATH, invoice_id_header_xpath))
+        )
+        time.sleep(1.5) 
+        invoice_id_header.click()
+        
+        # 7. Type the Invoice Number into the filter input
+        print(f"Entering invoice number: {invoice_no}")
+        filter_input_xpath = "//input[contains(@name, 'FilterField_TRX_ExImInvoiceHeader_ExlmInvocieId1')]"
+        filter_input = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, filter_input_xpath))
+        )
+        filter_input.clear() 
+        filter_input.send_keys(invoice_no)
+        time.sleep(1) 
+
+        # 8. Click the Apply button
+        print("Clicking Apply...")
+        apply_button_xpath = "//button[@data-dyn-controlname='TRX_ExImInvoiceHeader_ExlmInvocieId1_ApplyFilters']"
+        apply_button = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, apply_button_xpath))
+        )
+        apply_button.click()
+
+        # 9. Click Invoice Header Tab
+        print("Waiting for grid to process, then clicking 'Invoice Header' tab...")
+        time.sleep(2) 
+        invoice_header_xpath = "//span[contains(@class, 'pivot-label') and text()='Invoice Header']"
+        invoice_header_tab = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable((By.XPATH, invoice_header_xpath))
+        )
+        invoice_header_tab.click()
+        
+        # --- 10. SMART CHECK: IS DATA ALREADY FILLED? ---
+        print("Checking if invoice header is already populated...")
+        time.sleep(2.5) 
+        is_already_filled = False
+        try:
+            consign_xpath = "//input[contains(@name, 'TRX_ExImInvoiceHeader_TRX_EXIMConsignId1') or contains(@id, 'TRX_ExImInvoiceHeader_TRX_EXIMConsignId1')]"
+            consign_el = get_fresh_element(driver, consign_xpath, timeout=5)
+            existing_consign = consign_el.get_attribute("value")
+            
+            if existing_consign and str(existing_consign).strip() != "":
+                is_already_filled = True
+                print(f"Data detected (ConsignId: {existing_consign}). Skipping Header text entry!")
+            else:
+                print("Invoice header is empty. Proceeding with full data entry...")
+        except Exception as e:
+            print("Could not verify if data exists, assuming empty. Proceeding...")
+
+        # --- 11. ONLY FILL HEADER IF EMPTY ---
+        if not is_already_filled:
+            print("Filling in the date fields...")
+            time.sleep(1) 
+
+            fill_d365_input(driver, 'TRX_ExImInvoiceHeader_InvoiceDate1', podd_date)
+            fill_d365_input(driver, 'TRX_ExImInvoiceHeader_BookingDate', podd_date)
+            fill_d365_input(driver, 'TRX_ExImInvoiceHeader_ExfactDate1', podd_date)
+            fill_d365_input(driver, 'TRX_ExImInvoiceHeader_FGRDate', leavefty_date)
+
+            print(f"Entering CTMNO ({ctmno})...")
+            fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_TRX_EXIMConsignId1', ctmno)
+
+            print("Entering ShipFrom (SIH-sea)...")
+            fill_d365_input(driver, 'TRX_ExImInvoiceHeader_ShipFrom', "SIH-sea")
+
+            print(f"Checking Excel Destination: {destination}")
+            ship_to_value = ""
+            if destination and str(destination).lower() != 'nan':
+                dest_upper = str(destination).strip().upper()
+                if dest_upper in COUNTRY_SHORTCUTS:
+                    ship_to_value = COUNTRY_SHORTCUTS[dest_upper]
+                else:
+                    for key, shortcut in COUNTRY_SHORTCUTS.items():
+                        if key in dest_upper:
+                            ship_to_value = shortcut
+                            break
+            if ship_to_value:
+                fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_ShipTo', ship_to_value)
+
+            print("Entering Ship Mode (MO-002)...")
+            fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_ShipMode', "MO-002")
+
+            print(f"Checking Excel Forwarder: {forwarder}")
+            forwarder_search = ""
+            if forwarder and str(forwarder).lower() != 'nan':
+                forwarder_search = str(forwarder).split('-')[0].strip()
+                print(f"Entering Forwarder search term: {forwarder_search}")
+                fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_Forwarder', forwarder_search)
+
+            print("Entering Term of Delivery (FOB)...")
+            fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_TermOfDelivery', "FOB")
+            
+            print("Entering Buyer Group (AD)...")
+            fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_BuyerGroup1', "AD")
+            
+            print("Entering Bank ID (CIMB)...")
+            fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_BankId', "CIMB")
+
+            if forwarder_search:
+                print(f"Entering Shipping ID (re-using forwarder search term: {forwarder_search})...")
+                fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_ShippingId', forwarder_search)
+
+            print(f"Checking Excel Region: {region} for COO Form...")
+            coo_form_value = ""
+            if region and str(region).lower() != 'nan':
+                region_upper = str(region).strip().upper()
+                if region_upper in COO_FORM_MAPPING:
+                    coo_form_value = COO_FORM_MAPPING[region_upper]
+                else:
+                    for key, coo in COO_FORM_MAPPING.items():
+                        if key in region_upper:
+                            coo_form_value = coo
+                            break
+            
+            if coo_form_value:
+                fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_COType', coo_form_value)
+
+
+        # --- 12. ALWAYS FILL SHIPPING MARK TAB ---
+        print("Navigating to 'Shipping Mark' tab...")
+        try:
+            shipping_mark_xpath = "//span[contains(@class, 'pivot-label') and text()='Shipping Mark']"
+            shipping_mark_tab = WebDriverWait(driver, 10).until(
+                EC.presence_of_element_located((By.XPATH, shipping_mark_xpath))
+            )
+            driver.execute_script("arguments[0].click();", shipping_mark_tab)
+            print("Successfully clicked 'Shipping Mark' tab!")
+        except Exception as e:
+            print(f"Warning: Issue clicking Shipping Mark tab. Error: {e}")
+
+        time.sleep(1.5) 
+        print("Entering Shipping Mark (1ADIDAS -NEW)...")
+        fill_d365_combobox(driver, 'TRX_ExImInvoiceHeader_ShippingMarkId', "1ADIDAS -NEW")
+
+        print(f"Entering Logistical Data: CTNS={ctns}, NW={nw}, GW={gw}, CBM={cbm}")
+        fill_d365_input(driver, 'TRX_ExImInvoiceHeader_CartonQty', ctns)
+        fill_d365_input(driver, 'TRX_ExImInvoiceHeader_NWQty', nw)
+        fill_d365_input(driver, 'TRX_ExImInvoiceHeader_GWQty', gw)
+        fill_d365_input(driver, 'TRX_ExImInvoiceHeader_CBM', cbm)
+
+
+        # --- 13. ONLY DO SALESORDER IF THE INVOICE WAS EMPTY ---
+        popup_detected = False
+        if not is_already_filled:
+            print("Navigating to 'Invoice Line' tab...")
+            try:
+                invoice_line_xpath = "//span[contains(@class, 'pivot-label') and text()='Invoice Line']"
+                invoice_line_tab = WebDriverWait(driver, 10).until(
+                    EC.presence_of_element_located((By.XPATH, invoice_line_xpath))
+                )
+                driver.execute_script("arguments[0].click();", invoice_line_tab)
+                print("Successfully clicked 'Invoice Line' tab!")
+            except Exception as e:
+                print(f"Warning: Issue clicking Invoice Line tab. Error: {e}")
+
+            print("Clicking 'Import Salesorder' button...")
+            time.sleep(2) 
+            try:
+                import_so_xpath = "//span[contains(@class, 'button-label') and text()='Import Salesorder']"
+                import_so_btn = WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.XPATH, import_so_xpath))
+                )
+                import_so_btn.click()
+            except Exception as e:
+                print(f"Warning: Issue clicking Import Salesorder. Error: {e}")
+
+            print(f"Searching for 'Customer reference' row to enter ORDERNO ({order_no})...")
+            time.sleep(3) 
+            
+            if order_no and str(order_no).lower() != 'nan':
+                try:
+                    WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.XPATH, "//input[@aria-label='Field']")))
+                    
+                    field_elements = driver.find_elements(By.XPATH, "//input[@aria-label='Field']")
+                    criteria_elements = driver.find_elements(By.XPATH, "//input[@aria-label='Criteria']")
+                    
+                    target_index = -1
+                    for i, el in enumerate(field_elements):
+                        val = el.get_attribute("value")
+                        title = el.get_attribute("title")
+                        if (val and "Customer reference" in val) or (title and "Customer reference" in title):
+                            target_index = i
+                            break
+                    
+                    if target_index != -1 and target_index < len(criteria_elements):
+                        exact_criteria_xpath = f"(//input[@aria-label='Criteria'])[{target_index + 1}]"
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath, timeout=10)
+                        
+                        driver.execute_script("arguments[0].removeAttribute('readonly')", criteria_input)
+                        ActionChains(driver).move_to_element(criteria_input).click().perform()
+                        time.sleep(0.5)
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(Keys.CONTROL + "a")
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(Keys.BACKSPACE)
+                        time.sleep(0.5)
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(str(order_no))
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(Keys.TAB)
+                        print(f"Successfully updated the 'Customer reference' Criteria to: {order_no}")
+                    else:
+                        print("Warning: Could not find a row named 'Customer reference' in the dialog box.")
+                        
+                except Exception as e:
+                    print(f"Warning: Could not fill the Criteria (ORDERNO) field. Error: {e}")
+
+            print("Clicking 'OK' on the Inquiry dialog...")
+            time.sleep(1)
+            try:
+                ok_btn_xpath = "//button[@name='OkButton' or @data-dyn-controlname='OkButton']"
+                ok_btn = WebDriverWait(driver, 15).until(
+                    EC.presence_of_element_located((By.XPATH, ok_btn_xpath))
+                )
+                driver.execute_script("arguments[0].click();", ok_btn)
+                print("Successfully clicked the OK button via JS!")
+            except Exception as e:
+                print(f"Warning: Could not click the OK button. Error: {e}")
+
+            print("Watching for 'Update data' popup...")
+            try:
+                no_btn_xpath = "//button[@name='No' or @data-dyn-controlname='No']"
+                no_btn = WebDriverWait(driver, 5).until(
+                    EC.presence_of_element_located((By.XPATH, no_btn_xpath))
+                )
+                driver.execute_script("arguments[0].click();", no_btn)
+                print("Successfully clicked 'No' on the popup via JS! Data already exists.")
+                popup_detected = True
+            except TimeoutException:
+                print("No popup appeared.")
+            except Exception as e:
+                print(f"Warning: Issue handling popup. Error: {e}")
+
+
+        # --- 14. ALWAYS JUMP TO PRODUCT DESCRIPTION TAB ---
+        print("Navigating to 'Product Description' tab...")
+        try:
+            prod_desc_xpath = "//span[contains(@class, 'pivot-label') and text()='Product Description']"
+            prod_desc_tab = WebDriverWait(driver, 10).until(
+                EC.presence_of_element_located((By.XPATH, prod_desc_xpath))
+            )
+            driver.execute_script("arguments[0].click();", prod_desc_tab)
+            print("Successfully clicked 'Product Description' tab!")
+        except Exception as e:
+            print(f"Warning: Issue clicking Product Description tab. Error: {e}")
+            
+        time.sleep(2)
+        
+        # --- 15. TARGETED GRID CLICK FIX FOR "REGION" (AVOIDING 0x0 SIZE ERRORS) ---
+        if region and str(region).lower() != 'nan':
+            print(f"Entering Region ({region}) into Product Description grid...")
+            try:
+                # 1. Target the CELL wrapper directly. This element has actual size.
+                cell_xpath = "//div[@data-dyn-controlname='TRX_ExImInvoiceProductDescription_Region']"
+                cell_container = get_fresh_element(driver, cell_xpath, timeout=15)
+                
+                # Scroll the cell into view
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'center'});", cell_container)
+                time.sleep(1)
+                
+                # 2. Click the cell container using JS to wake up the grid row and spawn the button
+                driver.execute_script("arguments[0].click();", cell_container)
+                time.sleep(1.5) 
+                
+                # 3. Click the specific "Open" / "Edit" dropdown button inside the cell (matches your HTML)
+                try:
+                    open_btn_xpath = f"{cell_xpath}//div[contains(@class, 'dyn-lookup-button') or @title='Open']"
+                    open_btn = driver.find_element(By.XPATH, open_btn_xpath)
+                    driver.execute_script("arguments[0].click();", open_btn)
+                    print("Clicked the Open/Edit icon!")
+                    time.sleep(1)
+                except Exception as e:
+                    print("Could not find Open icon, falling back to direct input click.")
+                
+                # 4. Now target the actual input field by its aria-label
+                input_xpath = "//input[@aria-label='Region']"
+                active_input = get_fresh_element(driver, input_xpath, timeout=5)
+                
+                # 5. Forcibly remove readonly and focus it
+                driver.execute_script("arguments[0].removeAttribute('readonly');", active_input)
+                driver.execute_script("arguments[0].focus();", active_input)
+                time.sleep(0.5)
+                
+                # 6. Clear and fill
+                active_input.send_keys(Keys.CONTROL + "a")
+                active_input.send_keys(Keys.BACKSPACE)
+                time.sleep(0.5)
+                
+                active_input.send_keys(region)
+                time.sleep(2) # Wait for dropdown
+                
+                active_input.send_keys(Keys.ARROW_DOWN)
+                time.sleep(0.5)
+                active_input.send_keys(Keys.ENTER)
+                time.sleep(1)
+                
+                active_input.send_keys(Keys.TAB)
+                print("Successfully filled Region!")
+                
+            except Exception as e:
+                print(f"Warning: Issue filling Region in Product Description. Error: {e}")
+
+        # --- FINAL SUCCESS MESSAGE ---
+        if popup_detected or is_already_filled:
+            return True, f"Automation complete! Invoice {invoice_no} had existing data. Updated Shipping Mark, Logistical data, and Product Description."
+        else:
+            return True, f"Automation completed successfully for Invoice: {invoice_no} and Order: {order_no}. Moved to Product Description."
+        
+    except Exception as e:
+        return False, f"An error occurred: {str(e)}"
+
+
+
+    
+        popup_detected = False
+        if not is_already_filled:
+            print("Navigating to 'Invoice Line' tab...")
+            try:
+                invoice_line_xpath = "//span[contains(@class, 'pivot-label') and text()='Invoice Line']"
+                invoice_line_tab = WebDriverWait(driver, 10).until(
+                    EC.presence_of_element_located((By.XPATH, invoice_line_xpath))
+                )
+                driver.execute_script("arguments[0].click();", invoice_line_tab)
+                print("✅ Successfully clicked 'Invoice Line' tab!")
+            except Exception as e:
+                print(f"Warning: Issue clicking Invoice Line tab. Error: {e}")
+
+            print("Clicking 'Import Salesorder' button...")
+            time.sleep(2) 
+            try:
+                import_so_xpath = "//span[contains(@class, 'button-label') and text()='Import Salesorder']"
+                import_so_btn = WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.XPATH, import_so_xpath))
+                )
+                import_so_btn.click()
+            except Exception as e:
+                print(f"Warning: Issue clicking Import Salesorder. Error: {e}")
+
+            print(f"Searching for 'Customer reference' row to enter ORDERNO ({order_no})...")
+            time.sleep(3) 
+            
+            if order_no and str(order_no).lower() != 'nan':
+                try:
+                    WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.XPATH, "//input[@aria-label='Field']")))
+                    
+                    field_elements = driver.find_elements(By.XPATH, "//input[@aria-label='Field']")
+                    criteria_elements = driver.find_elements(By.XPATH, "//input[@aria-label='Criteria']")
+                    
+                    target_index = -1
+                    for i, el in enumerate(field_elements):
+                        val = el.get_attribute("value")
+                        title = el.get_attribute("title")
+                        if (val and "Customer reference" in val) or (title and "Customer reference" in title):
+                            target_index = i
+                            break
+                    
+                    if target_index != -1 and target_index < len(criteria_elements):
+                        exact_criteria_xpath = f"(//input[@aria-label='Criteria'])[{target_index + 1}]"
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath, timeout=10)
+                        
+                        driver.execute_script("arguments[0].removeAttribute('readonly')", criteria_input)
+                        ActionChains(driver).move_to_element(criteria_input).click().perform()
+                        time.sleep(0.5)
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(Keys.CONTROL + "a")
+                        criteria_input.send_keys(Keys.BACKSPACE)
+                        time.sleep(0.5)
+                        
+                        criteria_input = get_fresh_element(driver, exact_criteria_xpath)
+                        criteria_input.send_keys(str(order_no))
+                        criteria_input.send_keys(Keys.TAB)
+                        print(f"Successfully updated the 'Customer reference' Criteria to: {order_no}")
+                    else:
+                        print("Warning: Could not find a row named 'Customer reference' in the dialog box.")
+                        
+                except Exception as e:
+                    print(f"Warning: Could not fill the Criteria (ORDERNO) field. Error: {e}")
+
+            print("Clicking 'OK' on the Inquiry dialog...")
+            time.sleep(1)
+            try:
+                ok_btn_xpath = "//button[@name='OkButton' or @data-dyn-controlname='OkButton']"
+                ok_btn = WebDriverWait(driver, 15).until(
+                    EC.presence_of_element_located((By.XPATH, ok_btn_xpath))
+                )
+                driver.execute_script("arguments[0].click();", ok_btn)
+                print("Successfully clicked the OK button via JS!")
+            except Exception as e:
+                print(f"Warning: Could not click the OK button. Error: {e}")
+
+            print("Watching for 'Update data' popup...")
+            try:
+                no_btn_xpath = "//button[@name='No' or @data-dyn-controlname='No']"
+                no_btn = WebDriverWait(driver, 5).until(
+                    EC.presence_of_element_located((By.XPATH, no_btn_xpath))
+                )
+                driver.execute_script("arguments[0].click();", no_btn)
+                print("Successfully clicked 'No' on the popup via JS!")
+                popup_detected = True
+            except TimeoutException:
+                print("No popup appeared.")
+            except Exception as e:
+                print(f"Warning: Issue handling popup. Error: {e}")

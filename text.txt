@@ -1,0 +1,488 @@
+AUTO_LOGIN_EMAIL = "tcexp01@dc.libgroup.com"
+AUTO_LOGIN_PASSWORD = "Tc&Exp0#1385!"
+
+COUNTRY_SHORTCUTS = {
+    "INDONESIA": "IDN",
+    "UNITED STATE OF AMERICA": "USA",
+    "UNITED STATES": "USA",
+    "USA": "USA",
+    "JAPAN": "JPN",
+    "CHINA": "CHN",
+    "UNITED KINGDOM": "GBR",
+    "UK": "GBR",
+    "NEDERLAND": "NLD",
+    "NETHERLANDS": "NLD",
+    "INDIA": "IND",
+    "MALAYSIA": "MYS",
+    "SINGAPORE": "SGP",
+    "THAILAND": "THA",
+    "SPAIN": "ESP",
+    "UAE": "ARE"
+}
+
+# --- DICTIONARY FOR COO FORM ---
+COO_FORM_MAPPING = {
+    "UK": "A",
+    "EU": "REX",
+    "UKRAINE": "N",
+    "USA": "CRF",
+    "CANADA": "B255",
+    "PANAMA": "N",
+    "MEXICO": "N",
+    "COLOMBIA": "N",
+    "BRAZIL": "N",
+    "ARGENTINA": "N",
+    "CHILE": "CHILE",
+    "PERU": "N",
+    "INDONESIA": "D",
+    "INDONSIA": "D",
+    "JAPAN": "A",
+    "CHINA": "E",
+    "THAILAND": "D",
+    "TURKEY": "REX",
+    "ASIA": "N",
+    "UAE": "CAM-UAE",
+    "MOROCCO": "N",
+    "SAUDI ARABIA": "N",
+    "INDIA": "AI",
+    "AUSTRALIA": "AANZ",
+    "NEW ZEALAND": "N",
+    "KAZAKHSTAN": "N",
+    "KOREA": "CK",
+}
+
+
+# ==========================================
+# MAIN AUTOMATION SCRIPT
+# ==========================================
+import traceback
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.keys import Keys
+
+def run_d365_automation(
+    driver,
+    invoice_no,
+    order_no,
+    podd_date,
+    leavefty_date,
+    ctmno,
+    destination,
+    forwarder,
+    region,
+    ctns,
+    nw,
+    gw,
+    cbm,
+    email,
+    password,
+):
+    try:
+        print(f"\n➡️ BOT FUNCTION STARTED FOR INVOICE: {invoice_no}")
+        
+        # 🛑 CHECKPOINT 1: Check before we start doing anything
+        wait_for_internet()
+
+        # =========================================================
+        # 1. NAVIGATION (Full Boot vs Tab Fast Reset)
+        # =========================================================
+        if "d365ffo" not in driver.current_url:
+            print("🌐 Opening D365 Portal for the first time...")
+            target_url = "https://ax.d365ffo.onprem.libgroup.com/namespaces/AXSF/?cmp=TAC&mi=DefaultDashboard"
+            driver.get(target_url)
+            time.sleep(4) 
+
+            login_boxes = driver.find_elements(By.ID, "userNameInput")
+            if len(login_boxes) > 0:
+                print("🔐 Login screen detected. Logging in...")
+                username_input = login_boxes[0]
+                username_input.send_keys(email)
+                time.sleep(1)
+
+                password_input = WebDriverWait(driver, 10).until(
+                    EC.presence_of_element_located((By.ID, "passwordInput"))
+                )
+                password_input.send_keys(password)
+                password_input.send_keys(Keys.RETURN)
+
+                print("⏳ Waiting for dashboard to load...")
+                time.sleep(4.0) 
+            else:
+                print("✅ Already logged in. Proceeding...")
+
+            try:
+                close_button = WebDriverWait(driver, 4).until(
+                    EC.element_to_be_clickable((By.ID, "SysAbout_2_Close"))
+                )
+                close_button.click()
+            except:
+                pass
+
+            print("Opening Modules pane...")
+            nav_pane_button = WebDriverWait(driver, 15).until(
+                EC.element_to_be_clickable((By.ID, "modulesPaneOpener"))
+            )
+            time.sleep(1)
+            driver.execute_script("arguments[0].click();", nav_pane_button)
+
+            print("Clicking 'Export Invoice (Bulk)'...")
+            export_link_xpath = "//a[@data-dyn-title='Export Invoice (Bulk)']"
+            export_invoice_link = WebDriverWait(driver, 15).until(
+                EC.element_to_be_clickable((By.XPATH, export_link_xpath))
+            )
+            time.sleep(1)
+            driver.execute_script("arguments[0].click();", export_invoice_link)
+            time.sleep(3) 
+
+        else:
+            print("⚡ Fast Reset: Switching back to Invoice List tab...")
+            ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+            time.sleep(0.5)
+
+        print("Clicking 'Export Invoice List' tab...")
+        try:
+            export_invoice_list_xpath = "//span[contains(@class, 'pivot-label') and text()='Export Invoice List']"
+            export_invoice_list_tab = WebDriverWait(driver, 10).until(
+                EC.element_to_be_clickable((By.XPATH, export_invoice_list_xpath))
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", export_invoice_list_tab)
+            driver.execute_script("arguments[0].click();", export_invoice_list_tab)
+            time.sleep(2.0)
+        except Exception as e:
+            print(f"⚠️ Could not click 'Export Invoice List' tab: {e}")
+
+        # 🛑 CHECKPOINT 2: Check before filtering the new invoice
+        wait_for_internet()
+        
+        # =========================================================
+        # 2. EXACT ORIGINAL INVOICE AUTOMATION LOGIC 
+        # =========================================================
+        print("Clicking 'Export Invoice Id' column...")
+        invoice_id_header_xpath = (
+            "//div[@data-dyn-columnname='TRX_ExImInvoiceHeader_ExlmInvocieId1']"
+        )
+        invoice_id_header = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable((By.XPATH, invoice_id_header_xpath))
+        )
+        time.sleep(1.5)
+        invoice_id_header.click()
+
+        print(f"Entering invoice number: {invoice_no}")
+        filter_input_xpath = "//input[contains(@name, 'FilterField_TRX_ExImInvoiceHeader_ExlmInvocieId1')]"
+        filter_input = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, filter_input_xpath))
+        )
+        filter_input.clear()
+        filter_input.send_keys(invoice_no)
+        time.sleep(1)
+
+        print("Clicking Apply...")
+        apply_button_xpath = "//button[@data-dyn-controlname='TRX_ExImInvoiceHeader_ExlmInvocieId1_ApplyFilters']"
+        apply_button = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, apply_button_xpath))
+        )
+        apply_button.click()
+
+        print("Waiting for grid to process, then clicking 'Invoice Header' tab...")
+        time.sleep(2)
+        invoice_header_xpath = (
+            "//span[contains(@class, 'pivot-label') and text()='Invoice Header']"
+        )
+        invoice_header_tab = WebDriverWait(driver, 20).until(
+            EC.element_to_be_clickable((By.XPATH, invoice_header_xpath))
+        )
+        invoice_header_tab.click()
+
+        print("Checking if invoice header is already populated...")
+        time.sleep(2.5)
+        is_already_filled = False
+        try:
+            consign_xpath = "//input[contains(@name, 'TRX_ExImInvoiceHeader_TRX_EXIMConsignId1') or contains(@id, 'TRX_ExImInvoiceHeader_TRX_EXIMConsignId1')]"
+            consign_el = get_fresh_element(driver, consign_xpath, timeout=5)
+            existing_consign = consign_el.get_attribute("value")
+
+            if existing_consign and str(existing_consign).strip() != "":
+                is_already_filled = True
+                print(
+                    f"Data detected (ConsignId: {existing_consign}). Skipping Header text entry!"
+                )
+            else:
+                print("Invoice header is empty. Proceeding with full data entry...")
+        except Exception as e:
+            print("Could not verify if data exists, assuming empty. Proceeding...")
+
+        if not is_already_filled:
+            print("Filling in the date fields...")
+            time.sleep(1)
+            fill_consign_id(driver, ctmno)
+            fill_date_via_calendar(
+                driver, "TRX_ExImInvoiceHeader_InvoiceDate1", podd_date
+            )
+            fill_date_via_calendar(
+                driver, "TRX_ExImInvoiceHeader_BookingDate", podd_date
+            )
+            fill_date_via_calendar(
+                driver, "TRX_ExImInvoiceHeader_ExfactDate1", podd_date
+            )
+            fill_date_via_calendar(
+                driver, "TRX_ExImInvoiceHeader_FGRDate", leavefty_date
+            )
+
+            print("Entering ShipFrom (SIH-sea)...")
+            fill_d365_input(driver, "TRX_ExImInvoiceHeader_ShipFrom", "SIH-sea")
+
+            ship_to_value = ""
+            if destination and str(destination).lower() != "nan":
+                dest_upper = str(destination).strip().upper()
+                if dest_upper in COUNTRY_SHORTCUTS:
+                    ship_to_value = COUNTRY_SHORTCUTS[dest_upper]
+                else:
+                    for key, shortcut in COUNTRY_SHORTCUTS.items():
+                        if key in dest_upper:
+                            ship_to_value = shortcut
+                            break
+            if ship_to_value:
+                fill_d365_combobox(
+                    driver, "TRX_ExImInvoiceHeader_ShipTo", ship_to_value
+                )
+
+            print("Entering Ship Mode (MO-002)...")
+            fill_d365_combobox(driver, "TRX_ExImInvoiceHeader_ShipMode", "MO-002")
+
+            forwarder_search = ""
+            if forwarder and str(forwarder).lower() != "nan":
+                forwarder_search = str(forwarder).split("-")[0].strip()
+                fill_d365_combobox(
+                    driver, "TRX_ExImInvoiceHeader_Forwarder", forwarder_search
+                )
+
+            print("Entering Term of Delivery (FOB)...")
+            fill_d365_combobox(driver, "TRX_ExImInvoiceHeader_TermOfDelivery", "FOB")
+            fill_d365_combobox(driver, "TRX_ExImInvoiceHeader_BuyerGroup1", "AD")
+            fill_d365_combobox(driver, "TRX_ExImInvoiceHeader_BankId", "CIMB")
+
+            if forwarder_search:
+                fill_d365_combobox(
+                    driver, "TRX_ExImInvoiceHeader_ShippingId", forwarder_search
+                )
+
+            coo_form_value = ""
+            if region and str(region).lower() != "nan":
+                region_upper = str(region).strip().upper()
+                if region_upper in COO_FORM_MAPPING:
+                    coo_form_value = COO_FORM_MAPPING[region_upper]
+                else:
+                    for key, coo in COO_FORM_MAPPING.items():
+                        if key in region_upper:
+                            coo_form_value = coo
+                            break
+            if coo_form_value:
+                fill_d365_combobox(
+                    driver, "TRX_ExImInvoiceHeader_COType", coo_form_value
+                )
+            
+            # 🛑 CHECKPOINT 3: Check before saving data to server
+            wait_for_internet()
+            force_main_save(driver)
+            
+        print("Navigating to 'Shipping Mark' tab...")
+        try:
+            shipping_mark_xpath = (
+                "//span[contains(@class, 'pivot-label') and text()='Shipping Mark']"
+            )
+            shipping_mark_tab = WebDriverWait(driver, 10).until(
+                EC.presence_of_element_located((By.XPATH, shipping_mark_xpath))
+            )
+            driver.execute_script("arguments[0].click();", shipping_mark_tab)
+        except Exception as e:
+            print(f"Warning: Issue clicking Shipping Mark tab. Error: {e}")
+
+        time.sleep(1.5)
+        fill_d365_combobox(
+            driver, "TRX_ExImInvoiceHeader_ShippingMarkId", "1ADIDAS -NEW"
+        )
+        fill_d365_input(driver, "TRX_ExImInvoiceHeader_CartonQty", ctns)
+        fill_d365_input(driver, "TRX_ExImInvoiceHeader_NWQty", nw)
+        fill_d365_input(driver, "TRX_ExImInvoiceHeader_GWQty", gw)
+        fill_d365_input(driver, "TRX_ExImInvoiceHeader_CBM", cbm)
+
+
+        # 🛑 CHECKPOINT 4: Check before opening the Sales Order popup
+        wait_for_internet()
+        
+        # --- 13. IMPORT ALL SALES ORDERS ---
+        popup_detected = False
+
+        if order_no and str(order_no).lower() != "nan":
+            print("Navigating to 'Invoice Line' tab...")
+            try:
+                invoice_line_xpath = (
+                    "//span[contains(@class, 'pivot-label') and text()='Invoice Line']"
+                )
+                invoice_line_tab = WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.XPATH, invoice_line_xpath))
+                )
+                driver.execute_script("arguments[0].click();", invoice_line_tab)
+                time.sleep(2)
+            except Exception as e:
+                print(f"Warning: Issue clicking Invoice Line tab. Error: {e}")
+
+            raw_order = (
+                str(order_no)
+                .replace("[", "")
+                .replace("]", "")
+                .replace("'", "")
+                .replace('"', "")
+            )
+            target_orders = ",".join(
+                [o.strip() for o in raw_order.split(",") if o.strip()]
+            )
+
+            print(f"\n🚀 --- PROCESSING ORDER(S): {target_orders} ---")
+
+            try:
+                import_so_xpath = "//span[contains(@class, 'button-label') and text()='Import Salesorder']"
+                import_so_btn = WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.XPATH, import_so_xpath))
+                )
+                driver.execute_script("arguments[0].click();", import_so_btn)
+                time.sleep(3)
+            except Exception as e:
+                print(f"❌ Error clicking Import Salesorder: {e}")
+
+            success = fill_order_no_in_dialog(driver, target_orders)
+
+            if success:
+                try:
+                    ok_btn_xpath = (
+                        "//button[@name='OkButton' or @data-dyn-controlname='OkButton']"
+                    )
+                    ok_btn = WebDriverWait(driver, 10).until(
+                        EC.element_to_be_clickable((By.XPATH, ok_btn_xpath))
+                    )
+                    driver.execute_script("arguments[0].click();", ok_btn)
+                    print(f"✅ Clicked OK for {target_orders}")
+
+                    WebDriverWait(driver, 20).until(
+                        EC.invisibility_of_element_located((By.XPATH, ok_btn_xpath))
+                    )
+                    time.sleep(4)
+                except Exception as e:
+                    print(f"⚠️ Dialog closing issue: {e}")
+
+            try:
+                no_btn_xpath = "//button[@name='No' or @data-dyn-controlname='No']"
+                no_btn = WebDriverWait(driver, 3).until(
+                    EC.element_to_be_clickable((By.XPATH, no_btn_xpath))
+                )
+                driver.execute_script("arguments[0].click();", no_btn)
+                print("✅ Handled update popup.")
+                time.sleep(1.5)
+            except:
+                pass
+
+        # --- 14. ALWAYS JUMP TO PRODUCT DESCRIPTION TAB ---
+        print("\nNavigating to 'Product Description' tab...")
+        try:
+            prod_desc_xpath = "//span[contains(@class, 'pivot-label') and contains(text(), 'Product Description')]"
+            prod_desc_tab = WebDriverWait(driver, 15).until(
+                EC.element_to_be_clickable((By.XPATH, prod_desc_xpath))
+            )
+            driver.execute_script(
+                "arguments[0].scrollIntoView({block: 'center'});", prod_desc_tab
+            )
+            driver.execute_script("arguments[0].click();", prod_desc_tab)
+            time.sleep(3.5)
+        except Exception as e:
+            print(f"Warning: Could not click Product Description tab. Error: {e}")
+
+        # --- 15. FILL REGION IN PRODUCT DESCRIPTION GRID ---
+        if region and str(region).strip() and str(region).lower() != "nan":
+            print(f"🔄 Attempting to fill Region: {region}")
+            fill_all_regions_in_grid(driver, region)
+            click_update_production_description(driver)
+
+            try:
+                time.sleep(2.5)
+                item_cell_xpath = "//div[contains(@data-dyn-columnname, 'Item number') or contains(@data-dyn-controlname, 'ItemId')]"
+                item_cell = WebDriverWait(driver, 12).until(
+                    EC.presence_of_element_located((By.XPATH, item_cell_xpath))
+                )
+                driver.execute_script(
+                    "arguments[0].scrollIntoView({block: 'center'});", item_cell
+                )
+                driver.execute_script("arguments[0].click();", item_cell)
+                time.sleep(2.0)
+
+                region_cell_xpath = "//div[contains(@data-dyn-columnname, 'Region') or contains(@data-dyn-controlname, 'Region')]"
+                region_cell = WebDriverWait(driver, 12).until(
+                    EC.presence_of_element_located((By.XPATH, region_cell_xpath))
+                )
+                driver.execute_script("arguments[0].click();", region_cell)
+                time.sleep(2.0)
+
+                try:
+                    lookup_icon_xpath = "//div[contains(@class, 'dyn-lookup-button') or contains(@class, 'lookup') or @title='Open' or contains(@class, 'edit')]"
+                    lookup_icon = driver.find_element(By.XPATH, lookup_icon_xpath)
+                    driver.execute_script("arguments[0].click();", lookup_icon)
+                    time.sleep(2.0)
+                except:
+                    try:
+                        input_el = driver.find_element(
+                            By.XPATH, "//input[@aria-label='Region']"
+                        )
+                        driver.execute_script("arguments[0].click();", input_el)
+                        time.sleep(1.5)
+                    except:
+                        pass
+
+                region_input = get_fresh_element(
+                    driver, "//input[@aria-label='Region']", timeout=10
+                )
+                driver.execute_script(
+                    "arguments[0].removeAttribute('readonly');", region_input
+                )
+                driver.execute_script(
+                    "arguments[0].removeAttribute('disabled');", region_input
+                )
+                driver.execute_script("arguments[0].focus();", region_input)
+                time.sleep(1.0)
+
+                region_input.send_keys(Keys.CONTROL + "a")
+                region_input.send_keys(Keys.BACKSPACE)
+                time.sleep(0.5)
+
+                region_input.send_keys(str(region).strip())
+                time.sleep(3.0)
+
+                region_input.send_keys(Keys.ARROW_DOWN)
+                time.sleep(1.0)
+                region_input.send_keys(Keys.ENTER)
+                time.sleep(1.5)
+                print(f"✅ Successfully filled Region with: {region}")
+            except Exception as e:
+                print(f"❌ Failed to fill Region field. Error: {str(e)}")
+
+        # 🛑 CHECKPOINT 5: Check before the final save operation
+        wait_for_internet()
+
+        # --- 16. SORT SIZE AND SAVE ---
+        click_sort_size_sequence_tab(driver)
+        fill_seq_no_grid(driver)
+        click_update_and_save(driver)
+
+        # --- FINAL SUCCESS MESSAGE ---
+        if is_already_filled:
+            return (
+                True,
+                f"Automation complete! Invoice {invoice_no} had existing data. Added Order(s), Updated Shipping Mark, Logistical data, and Product Description.",
+            )
+        else:
+            return (
+                True,
+                f"Automation completed successfully for Invoice: {invoice_no} and Order: {order_no}.",
+            )
+
+    except Exception as e:
+        error_msg = traceback.format_exc()
+        print(f"\n❌ CRITICAL CRASH ON INVOICE {invoice_no}:\n{error_msg}")
+        return False, f"An error occurred: {str(e)}"
