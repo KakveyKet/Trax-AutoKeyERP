@@ -135,7 +135,7 @@ def main():
                         
                 display_data_dashboard(st.session_state.processed_df)
                 table_placeholder = st.empty()
-                table_placeholder.dataframe(st.session_state.processed_df, use_container_width=True)
+                table_placeholder.dataframe(st.session_state.processed_df, width='stretch')
                 
             except Exception as e:
                 st.error(f"Error: {e}")
@@ -146,7 +146,7 @@ def main():
                 from selenium import webdriver
                 from selenium.webdriver.chrome.options import Options
                 
-                st.info("🚀 Launching single Chrome Browser for the batch...")
+                st.info("🚀 Launching Headless Chrome Browser for Cloud...")
                 
                 # ==========================================
                 # 1. OPEN CHROME ONCE (OUTSIDE THE LOOP)
@@ -154,11 +154,16 @@ def main():
                 chrome_options = Options()
                 chrome_options.add_argument('--ignore-certificate-errors')
                 chrome_options.add_argument('--ignore-ssl-errors')
-                chrome_options.add_experimental_option("detach", True) # Keeps browser open when done
+                
+                # 🚨 REQUIRED FOR CLOUD HOSTING 🚨
+                chrome_options.add_argument('--headless=new') # Runs invisibly
+                chrome_options.add_argument('--no-sandbox') # Bypasses OS security model
+                chrome_options.add_argument('--disable-dev-shm-usage') # Overcomes limited RAM on cloud servers
+                chrome_options.add_argument('--window-size=1920,1080') # Forces a standard screen size
                 
                 # Create the single driver instance
                 driver = webdriver.Chrome(options=chrome_options)
-                print("✅ APP.PY OPENED MAIN BROWSER")
+                print("✅ APP.PY OPENED MAIN BROWSER (HEADLESS)")
                 
                 # ==========================================
                 # 2. START THE LOOP
@@ -173,7 +178,7 @@ def main():
                     
                     # Update status to Processing BEFORE the bot starts
                     st.session_state.processed_df.at[idx, 'Status'] = "Processing ⚙️"
-                    table_placeholder.dataframe(st.session_state.processed_df, use_container_width=True)
+                    table_placeholder.dataframe(st.session_state.processed_df, width='stretch')
                     
                     st.write(f"🚀 Processing Row {i+1}: {invoice_no}")
                     
@@ -205,7 +210,7 @@ def main():
                         st.error(f"Invoice {invoice_no}: {message}")
                         
                     # Refresh table to show final status
-                    table_placeholder.dataframe(st.session_state.processed_df, use_container_width=True)
+                    table_placeholder.dataframe(st.session_state.processed_df, width='stretch')
                     
                 st.success("🎉 Batch Processing Finished! All rows executed in one browser window.")              
 
@@ -216,13 +221,13 @@ def main():
         history_df = get_upload_history()
         
         if not history_df.empty:
-            st.dataframe(history_df, use_container_width=True)
+            st.dataframe(history_df, width='stretch')
             
             # Allow user to select a past upload to view
             selected_id = st.selectbox("Select Upload ID to view details:", history_df['id'])
             if selected_id:
                 historical_data = get_historical_data(selected_id)
-                st.dataframe(historical_data, use_container_width=True)
+                st.dataframe(historical_data, width='stretch')
                 
             # Delete history
             if st.button("Delete Selected History", type="secondary"):
